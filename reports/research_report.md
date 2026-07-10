@@ -26,9 +26,9 @@ Key out-of-sample results:
 
 | Metric | RegimeShift |
 |---|---|
-| CAGR | 7.73% |
-| Sharpe Ratio | 0.802 |
-| Max Drawdown | -17.36% |
+| CAGR | 8.90% |
+| Sharpe Ratio | 0.909 |
+| Max Drawdown | -15.93% |
 
 *Results are net of 7 basis points transaction costs.*
 
@@ -163,6 +163,42 @@ No object is fitted using future data. The feature scaler is re-fitted in each f
 
 ---
 
+## Statistical Validation
+
+### Block Bootstrap Significance Testing
+
+To confirm that the strategy's outperformance is not a statistical artifact of a specific sample path, we conduct circular block bootstrapping on the out-of-sample walk-forward returns. The block size is set to approximately one trading month to preserve serial correlation and volatility clustering.
+
+![Bootstrap Distribution](file:///E:/Regime%20Shift/reports/figures/19_bootstrap_distribution.png)
+
+### Regime Separation in Lower Dimensions
+
+Using Principal Component Analysis (PCA) and t-Distributed Stochastic Neighbor Embedding (t-SNE), we project the high-dimensional feature space into two dimensions. This visually confirms whether the HMM is clustering distinct market topologies or merely segmenting noise.
+
+![PCA Regime Separation](file:///E:/Regime%20Shift/reports/figures/14_regime_separation_pca.png)
+
+![t-SNE Regime Separation](file:///E:/Regime%20Shift/reports/figures/14_regime_separation_tsne.png)
+
+
+
+---
+
+## Feature Explainability
+
+Understanding which features drive regime transitions is critical for model trust. We compute a combined importance rank using Mutual Information, ANOVA F-statistics, and Random Forest Permutation Importance. This multi-method approach captures both linear sensitivities and non-linear interactions.
+
+![Feature Importance](file:///E:/Regime%20Shift/reports/figures/16_feature_importance.png)
+
+### Feature Distributions by Regime
+
+Kernel Density Estimates (KDE) of the top features further reveal how the statistical distribution of market data structurally shifts between regimes.
+
+![Feature Distributions](file:///E:/Regime%20Shift/reports/figures/15_feature_distributions.png)
+
+
+
+---
+
 ## 4. Regime Analysis
 
 ### 4.1 Detected Regimes
@@ -172,9 +208,11 @@ their statistical properties (return rank, volatility rank, drawdown rank):
 
 | Regime          |   Obs |   Freq (%) |   Avg Duration (d) |   Ann. Return (%) |   Ann. Vol (%) |   Avg Drawdown (%) |
 |:----------------|------:|-----------:|-------------------:|------------------:|---------------:|-------------------:|
-| High Volatility |   378 |       14   |               25.2 |             -10.8 |          224.2 |             -22.48 |
-| Bull            |  2300 |       85   |              143.8 |              11.5 |          230.9 |             -30.18 |
-| Sideways        |    29 |       33.3 |               29   |               8.4 |          245.4 |             -37.67 |
+| Bull            |  1924 |       71.1 |               96.2 |               8.8 |          222.9 |              -9.35 |
+| Bear            |   637 |       23.5 |               39.8 |               7.8 |          236.8 |              -6.11 |
+| Sideways        |     3 |       20   |                1   |               8.4 |          245.4 |             -11.08 |
+| Crisis          |   114 |        4.2 |               12.7 |               7.5 |          267.4 |              -2.94 |
+| High Volatility |    29 |       20   |               29   |               8.4 |          245.4 |             -11.08 |
 
 **Interpretation guidance**:
 - **Bull**: Characterised by positive expected returns and low volatility. Corresponds
@@ -190,31 +228,35 @@ The labelling is entirely data-driven — labels arise from the estimated moment
 not from researcher priors.
 
 
+![Market Regime Timeline](E:\Regime Shift\reports\figures\01_regime_timeline.png)
+
+
 ![Transition Matrix Heatmap](E:\Regime Shift\reports\figures\03_transition_heatmap.png)
-
-
-![Posterior Regime Probabilities](E:\Regime Shift\reports\figures\02_posterior_probabilities.png)
 
 
 ### 4.2 Transition Analysis
 
 **Transition Matrix** (rows = from regime, columns = to regime):
 
-|                 |   High Volatility |   Bull |   Sideways |
-|:----------------|------------------:|-------:|-----------:|
-| High Volatility |             0.958 |  0.042 |      0     |
-| Bull            |             0.007 |  0.993 |      0     |
-| Sideways        |             0     |  0.034 |      0.966 |
+|                 |   Bull |   Bear |   Sideways |   Crisis |   High Volatility |
+|:----------------|-------:|-------:|-----------:|---------:|------------------:|
+| Bull            |  0.987 |  0.01  |      0.001 |    0.002 |             0     |
+| Bear            |  0.018 |  0.976 |      0     |    0.006 |             0     |
+| Sideways        |  0.667 |  0     |      0     |    0     |             0.333 |
+| Crisis          |  0.035 |  0.044 |      0     |    0.921 |             0     |
+| High Volatility |  0     |  0     |      0     |    0.034 |             0.966 |
 
 **Regime Stability and Persistence**:
 
 |                 |   Stationary Prob. |   Exp. Duration (d) |   Persistence |
 |:----------------|-------------------:|--------------------:|--------------:|
-| High Volatility |              0.142 |              24.05  |         0.958 |
-| Bull            |              0.847 |             135.187 |         0.993 |
-| Sideways        |              0.011 |              29     |         0.966 |
+| Bull            |              0.61  |              74.646 |         0.987 |
+| Bear            |              0.341 |              41.916 |         0.976 |
+| Sideways        |              0.001 |               1     |         0     |
+| Crisis          |              0.041 |              12.656 |         0.921 |
+| High Volatility |              0.007 |              29     |         0.966 |
 
-**Annual regime changes**: 3.2 transitions/year.
+**Annual regime changes**: 5.2 transitions/year.
 
 **Economic interpretation**:
 - Persistence probabilities > 0.9 indicate economically meaningful regimes — the model
@@ -236,18 +278,21 @@ No in-sample data is used in performance reporting.
 
 |                  |   RegimeShift |   Equal Weight |   60/40 |   Buy & Hold Equity |   Risk Parity |
 |:-----------------|--------------:|---------------:|--------:|--------------------:|--------------:|
-| Total Return (%) |       106.56  |        124.28  | 155.13  |             193.35  |       121.2   |
-| CAGR (%)         |         7.73  |          8.64  |  10.09  |              11.67  |         8.49  |
-| Annual Vol (%)   |         9.63  |          9.59  |  10.67  |              15.98  |         9.57  |
-| Sharpe Ratio     |         0.802 |          0.901 |   0.946 |               0.731 |         0.887 |
-| Sortino Ratio    |         1.129 |          1.276 |   1.208 |               0.862 |         1.259 |
-| Calmar Ratio     |         0.445 |          0.498 |   0.447 |               0.304 |         0.48  |
-| Max Drawdown (%) |       -17.36  |        -17.36  | -22.57  |             -38.44  |       -17.69  |
-| Ulcer Index (%)  |         5.554 |          5.21  |   4.661 |               7.242 |         5.324 |
-| Recovery Factor  |         6.137 |          7.157 |   6.874 |               5.03  |         6.853 |
-| Avg Drawdown (%) |        -4.05  |         -3.64  |  -3.18  |              -4.89  |        -3.71  |
-| Skewness         |        -0.244 |         -0.219 |  -0.548 |              -1.114 |        -0.209 |
-| Kurtosis         |         5.44  |          5.378 |  11.108 |              20.603 |         5.434 |
+| Total Return (%) |       129.56  |        124.28  | 155.13  |             193.35  |       121.2   |
+| CAGR (%)         |         8.9   |          8.64  |  10.09  |              11.67  |         8.49  |
+| Annual Vol (%)   |         9.79  |          9.59  |  10.67  |              15.98  |         9.57  |
+| Sharpe Ratio     |         0.909 |          0.901 |   0.946 |               0.731 |         0.887 |
+| Sortino Ratio    |         1.283 |          1.276 |   1.208 |               0.862 |         1.259 |
+| Calmar Ratio     |         0.559 |          0.498 |   0.447 |               0.304 |         0.48  |
+| Max Drawdown (%) |       -15.93  |        -17.36  | -22.57  |             -38.44  |       -17.69  |
+| Ulcer Index (%)  |         4.435 |          5.21  |   4.661 |               7.242 |         5.324 |
+| Recovery Factor  |         8.133 |          7.157 |   6.874 |               5.03  |         6.853 |
+| Avg Drawdown (%) |        -3.22  |         -3.64  |  -3.18  |              -4.89  |        -3.71  |
+| Skewness         |        -0.246 |         -0.219 |  -0.548 |              -1.114 |        -0.209 |
+| Kurtosis         |         5.25  |          5.378 |  11.108 |              20.603 |         5.434 |
+| CVaR (95%)       |        -1.36  |         -1.34  |  -1.54  |              -2.34  |        -1.33  |
+| Tail Ratio       |         1.043 |          1.03  |   1.001 |               1.008 |         1.04  |
+| Omega Ratio      |         1.171 |          1.169 |   1.19  |               1.16  |         1.166 |
 
 *All returns are net of transaction costs (7 bps per unit turnover).*
 
@@ -255,7 +300,7 @@ No in-sample data is used in performance reporting.
 
 | Metric | Value |
 |---|---|
-| Total rebalance events | 1 |
+| Total rebalance events | 2 |
 | Average turnover per rebalance | 0.00% |
 | Rebalance triggers | Regime change + drift >5% |
 | Min days between rebalances | 5 |
@@ -285,7 +330,7 @@ realistic and avoids the common backtesting error of ignoring market impact.
 
 ---
 
-## 3. Model Selection: Statistical Justification for 3 States
+## 3. Model Selection: Statistical Justification for 5 States
 
 The number of hidden states is **the most consequential architectural decision** in an HMM.
 More states provide a better in-sample fit but risk overfitting — particularly dangerous
@@ -302,12 +347,12 @@ $\hat{L}$ the maximised likelihood.
 
 |   n_states |   log_likelihood |   n_params |       aic |       bic |
 |-----------:|-----------------:|-----------:|----------:|----------:|
-|       2.00 |         31431.91 |    3193.00 | -56477.81 | -37627.63 |
-|       3.00 |         50419.65 |    4793.00 | -91253.29 | -62957.36 |
-|       4.00 |         21477.62 |    6395.00 | -30165.25 |   7588.25 |
-|       5.00 |         31331.05 |    7999.00 | -46664.11 |    558.76 |
+|       2.00 |         13413.42 |    3193.00 | -20440.85 |  -1590.66 |
+|       3.00 |        -25359.83 |    4793.00 |  60305.66 |  88601.60 |
+|       4.00 |         25892.83 |    6395.00 | -38995.66 |  -1242.17 |
+|       5.00 |         40376.78 |    7999.00 | -64755.56 | -17532.69 |
 
-**Selected: 3 states** (minimum BIC).
+**Selected: 5 states** (minimum BIC).
 
 The BIC penalises model complexity more aggressively than the AIC, making it
 the preferred criterion for avoiding spurious regimes. The selected model represents
@@ -360,6 +405,24 @@ See Section 3 for the AIC/BIC analysis. Qualitatively:
 
 The rolling (non-expanding) training window is preferred here because Indian markets
 underwent structural changes (index composition, regulatory) over the full sample period.
+
+---
+
+## Failure Cases and Regime Uncertainty
+
+Latent variable models occasionally encounter ambiguous market states that do not neatly fit the learned emission distributions. We measure this via the Shannon entropy of the posterior state probabilities.
+
+High entropy indicates that the model is uncertain about the current regime, typically occurring during market transitions, flash crashes, or structural breaks not present in the training set.
+
+![Regime Entropy](file:///E:/Regime%20Shift/reports/figures/18_regime_entropy.png)
+
+### Walk-Forward Fold Stability
+
+Performance degradation in specific out-of-sample folds often correlates with high regime entropy or extreme parameter shifts in the HMM re-fitting process. The stability of the Sharpe Ratio across folds is a key indicator of model robustness against non-stationarity.
+
+![Fold Stability](file:///E:/Regime%20Shift/reports/figures/17_fold_stability.png)
+
+
 
 ---
 
@@ -423,7 +486,7 @@ regime-conditioned portfolio management. The following conclusions emerge:
 2. **Regime persistence is economically meaningful**: Self-transition probabilities
    substantially above 0.5 confirm that detected regimes are not noise — they
    represent structural market states with durations of days to months.
-   The model estimates 3.2 regime transitions per year, consistent with
+   The model estimates 5.2 regime transitions per year, consistent with
    observed market regime changes in the literature.
 
 3. **Ledoit-Wolf shrinkage improves covariance estimation** in regimes with limited

@@ -42,6 +42,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import yaml
 
@@ -80,7 +81,7 @@ def run_pipeline(config: dict, args: argparse.Namespace) -> None:
     from features.market_features import MarketFeatureBuilder
     from features.feature_pipeline import FeaturePipeline
     from models.hmm_model import GaussianHMMModel
-    from models.model_selection import HMMModelSelector
+    from models.model_selection import HMMModelSelector, HMMStabilityAnalyzer
     from regimes.classifier import RegimeClassifier
     from regimes.regime_statistics import RegimeStatisticsEstimator
     from regimes.transition_analysis import TransitionAnalyser
@@ -205,6 +206,24 @@ def run_pipeline(config: dict, args: argparse.Namespace) -> None:
     model_selection_result.summary.to_csv(sel_path, index=False)
     log.info("Model selection results saved: %s", sel_path)
 
+    # Phase 1.1: HMM Stability Analysis
+    log.info("=== Phase 3.1: HMM Stability Verification ===")
+    analyzer = HMMStabilityAnalyzer(
+        n_states=model_selection_result.recommended_n_states,
+        covariance_type=hmm_cfg.get("covariance_type", "full"),
+        n_iter=hmm_cfg.get("n_iter", 300),
+        tol=hmm_cfg.get("tol", 1e-4),
+        n_runs=20,
+        random_seed=seed,
+    )
+    stability = analyzer.analyze(full_features)
+    
+    pd.DataFrame({
+        "run": range(1, analyzer.n_runs + 1),
+        "converged": stability.converged,
+        "log_likelihood": stability.log_likelihoods
+    }).to_csv(results_dir / "hmm_stability.csv", index=False)
+
     if phase == "model_select":
         log.info("Phase 'model_select' complete. Exiting.")
         return
@@ -237,6 +256,44 @@ def run_pipeline(config: dict, args: argparse.Namespace) -> None:
     regime_stats.regime_labels = classification.labels
 
     log.info("Regime labels assigned: %s", classification.labels)
+    
+    # Phase 2: Regime Uncertainty Analysis
+    from regimes.diagnostics import RegimeUncertaintyAnalyzer
+    uncertainty_analyzer = RegimeUncertaintyAnalyzer()
+    uncertainty_res = uncertainty_analyzer.analyze(full_hmm_result)
+    pd.DataFrame({
+        "entropy": uncertainty_res.entropy,
+        "confidence": uncertainty_res.confidence
+    }).to_csv(results_dir / "regime_uncertainty.csv")
+
+    # Phase 4: Regime Separation Analysis
+    from features.diagnostics import RegimeSeparationAnalyzer
+    separation_analyzer = RegimeSeparationAnalyzer(random_seed=seed)
+    separation_res = separation_analyzer.analyze(
+        features=full_features, 
+        state_sequence=full_hmm_result.state_sequence
+    )
+    separation_res.pca_2d.to_csv(results_dir / "regime_pca.csv")
+    separation_res.tsne_2d.to_csv(results_dir / "regime_tsne.csv")
+
+    # Phase 5: Feature Explainability
+    log.info("=== Phase 5: Feature Explainability ===")
+    from features.diagnostics import FeatureExplainer
+    explainer = FeatureExplainer(random_seed=seed)
+    feature_importance_res = explainer.explain(
+        features=full_features,
+        state_sequence=full_hmm_result.state_sequence
+    )
+    feature_importance_res.combined_rank.to_frame("Rank").to_csv(results_dir / "feature_importance.csv")
+
+    # Phase 9: Feature Correlation Audit
+    log.info("=== Phase 9: Feature Correlation Audit ===")
+    from features.diagnostics import CorrelationAuditor
+    corr_auditor = CorrelationAuditor()
+    corr_res = corr_auditor.audit(full_features)
+    corr_res.pearson.to_csv(results_dir / "feature_pearson_corr.csv")
+    corr_res.spearman.to_csv(results_dir / "feature_spearman_corr.csv")
+    corr_res.vif.to_frame("VIF").to_csv(results_dir / "feature_vif.csv")
 
     # Transition analysis
     analyser = TransitionAnalyser()
@@ -315,6 +372,28 @@ def run_pipeline(config: dict, args: argparse.Namespace) -> None:
     ret_path = results_dir / "portfolio_returns.csv"
     wf_result.portfolio_returns.to_csv(ret_path)
     wf_result.weight_history.to_csv(results_dir / "weight_history.csv")
+    
+    # Phase 8: Walk-Forward Diagnostics
+    log.info("=== Phase 10.1: Walk-Forward Diagnostics ===")
+    fold_metrics = []
+    for fold in wf_result.fold_results:
+        ret = fold.portfolio_returns
+        cagr = (1 + ret).prod() ** (252 / max(len(ret), 1)) - 1
+        vol = ret.std() * np.sqrt(252)
+        sharpe = cagr / (vol + 1e-10)
+        fold_metrics.append({
+            "Fold": fold.fold_id,
+            "Train_Start": fold.train_start.date(),
+            "Test_Start": fold.test_start.date(),
+            "Test_End": fold.test_end.date(),
+            "CAGR": cagr,
+            "Volatility": vol,
+            "Sharpe": sharpe,
+            "Turnover": fold.total_turnover,
+            "N_States": fold.hmm_n_states
+        })
+    df_folds = pd.DataFrame(fold_metrics)
+    df_folds.to_csv(results_dir / "fold_metrics.csv", index=False)
 
     # ── 8. Benchmarks ──────────────────────────────────────────────────
     log.info("=== Phase 11: Benchmarks ===")
@@ -348,6 +427,38 @@ def run_pipeline(config: dict, args: argparse.Namespace) -> None:
     comparison_df.to_csv(comp_path)
     log.info("\n%s", comparison_df.to_string())
 
+    # Phase 7: Bootstrap Statistical Testing
+    log.info("=== Phase 12.1: Bootstrap Statistical Testing ===")
+    from metrics.bootstrap import BootstrapEvaluator
+    
+    boot_evaluator = BootstrapEvaluator(random_seed=seed)
+    
+    # We will test Strategy vs Buy & Hold Equity using Sharpe Ratio
+    def sharpe_fn(r: pd.Series) -> float:
+        ann_vol = r.std() * np.sqrt(252)
+        cagr = (1 + r).prod() ** (252 / max(len(r), 1)) - 1
+        return float(cagr / ann_vol) if ann_vol > 0 else 0.0
+
+    if "Buy & Hold Equity" in bench_aligned:
+        boot_res = boot_evaluator.evaluate(
+            strategy_returns=wf_result.portfolio_returns,
+            benchmark_returns=bench_aligned["Buy & Hold Equity"],
+            metric_fn=sharpe_fn,
+            metric_name="Sharpe Ratio"
+        )
+        
+        pd.DataFrame({
+            "Metric": [boot_res.metric_name],
+            "Strategy_Mean": [boot_res.strategy_mean],
+            "Benchmark_Mean": [boot_res.benchmark_mean],
+            "Strategy_CI_Lower": [boot_res.strategy_ci[0]],
+            "Strategy_CI_Upper": [boot_res.strategy_ci[1]],
+            "Benchmark_CI_Lower": [boot_res.benchmark_ci[0]],
+            "Benchmark_CI_Upper": [boot_res.benchmark_ci[1]],
+            "p_value": [boot_res.p_value],
+            "Outperformance_Prob": [boot_res.outperformance_prob],
+        }).to_csv(results_dir / "bootstrap_significance.csv", index=False)
+
     # ── 10. Visualisation ──────────────────────────────────────────────
     if not args.no_plots:
         log.info("=== Phase 13: Visualisation ===")
@@ -367,6 +478,37 @@ def run_pipeline(config: dict, args: argparse.Namespace) -> None:
             ),
             regime_labels=classification.labels,
         )
+        
+        # New plots for V2.1
+        try:
+            figure_paths["regime_separation_pca"] = plotter.plot_regime_separation(
+                separation_res.pca_2d, "pca", classification.labels
+            )
+            figure_paths["regime_separation_tsne"] = plotter.plot_regime_separation(
+                separation_res.tsne_2d, "tsne", classification.labels
+            )
+            figure_paths["feature_distributions"] = plotter.plot_feature_distributions(
+                full_features, full_hmm_result.state_sequence, classification.labels
+            )
+            figure_paths["feature_importance"] = plotter.plot_feature_importance(
+                feature_importance_res.combined_rank
+            )
+            figure_paths["fold_stability"] = plotter.plot_fold_stability(
+                df_folds
+            )
+            figure_paths["regime_entropy"] = plotter.plot_regime_entropy(
+                uncertainty_res.entropy,
+                full_hmm_result.state_sequence,
+                classification.labels
+            )
+            if "Buy & Hold Equity" in bench_aligned:
+                figure_paths["bootstrap_distribution"] = plotter.plot_bootstrap_distribution(
+                    boot_res.strat_metrics,
+                    boot_res.bench_metrics,
+                    boot_res.metric_name
+                )
+        except Exception as e:
+            log.warning("Failed to generate V2.1 separation/distribution plots: %s", e)
 
     else:
         figure_paths = {}

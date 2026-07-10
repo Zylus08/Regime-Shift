@@ -90,10 +90,14 @@ class PerformanceMetrics:
     # Tail
     skewness: float
     kurtosis: float
+    cvar: float
+    tail_ratio: float
+    omega_ratio: float
 
     # Execution
     avg_daily_turnover: Optional[float] = None
     avg_rebalances_per_year: Optional[float] = None
+    annual_turnover: Optional[float] = None
 
     # Meta
     n_days: int = 0
@@ -116,7 +120,13 @@ class PerformanceMetrics:
             "Avg Drawdown (%)": round(self.avg_drawdown * 100, 2),
             "Skewness": round(self.skewness, 4),
             "Kurtosis": round(self.kurtosis, 4),
+            "CVaR (95%)": round(self.cvar * 100, 2),
+            "Tail Ratio": round(self.tail_ratio, 3),
+            "Omega Ratio": round(self.omega_ratio, 3),
         }
+        if self.annual_turnover is not None:
+            res["Annual Turnover (%)"] = round(self.annual_turnover * 100, 2)
+        return res
 
     def to_series(self) -> pd.Series:
         return pd.Series(self.to_dict(), name=self.name)
@@ -197,12 +207,17 @@ class PerformanceAnalyser:
         # Tail
         skew = float(scipy_stats.skew(r.values))
         kurt = float(scipy_stats.kurtosis(r.values, fisher=True))
+        cvar = self._cvar(r)
+        tail_ratio = self._tail_ratio(r)
+        omega = self._omega_ratio(r)
 
         # Execution
         avg_turnover = None
         avg_rebalances = None
+        ann_turnover = None
         if turnover_series is not None and len(turnover_series) > 0:
-            avg_turnover = float(turnover_series.mean() * self.ann)
+            avg_turnover = float(turnover_series.mean())
+            ann_turnover = float(avg_turnover * self.ann)
             avg_rebalances = float((turnover_series > 0).sum() / max(n / self.ann, 1))
 
         return PerformanceMetrics(
@@ -218,8 +233,12 @@ class PerformanceAnalyser:
             avg_drawdown=avg_dd,
             skewness=skew,
             kurtosis=kurt,
+            cvar=cvar,
+            tail_ratio=tail_ratio,
+            omega_ratio=omega,
             avg_daily_turnover=avg_turnover,
             avg_rebalances_per_year=avg_rebalances,
+            annual_turnover=ann_turnover,
             n_days=n,
             start_date=str(r.index[0].date()) if len(r) > 0 else None,
             end_date=str(r.index[-1].date()) if len(r) > 0 else None,
@@ -277,8 +296,33 @@ class PerformanceAnalyser:
         return (initial * (1 + returns).cumprod()).rename("equity_curve")
 
     # ------------------------------------------------------------------
-    # Private helpers
+    # Internal helpers
     # ------------------------------------------------------------------
+
+    def _cvar(self, returns: pd.Series, alpha: float = 0.05) -> float:
+        """Conditional Value at Risk (Expected Shortfall) at alpha."""
+        if len(returns) == 0:
+            return 0.0
+        var = np.percentile(returns, alpha * 100)
+        cvar = returns[returns <= var].mean()
+        return float(cvar) if not np.isnan(cvar) else 0.0
+
+    def _tail_ratio(self, returns: pd.Series) -> float:
+        """Ratio of right tail (95th percentile) to left tail (5th percentile)."""
+        if len(returns) == 0:
+            return 0.0
+        p95 = np.percentile(returns, 95)
+        p5 = np.percentile(returns, 5)
+        return float(abs(p95 / p5)) if p5 != 0 else 0.0
+
+    def _omega_ratio(self, returns: pd.Series, threshold: float = 0.0) -> float:
+        """Ratio of probability weighted gains vs losses relative to threshold."""
+        if len(returns) == 0:
+            return 0.0
+        diff = returns - threshold
+        gains = diff[diff > 0].sum()
+        losses = abs(diff[diff < 0].sum())
+        return float(gains / losses) if losses != 0 else float(np.inf)
 
     def _sortino(self, returns: pd.Series, cagr: float) -> float:
         """Annualised Sortino ratio using downside deviation."""

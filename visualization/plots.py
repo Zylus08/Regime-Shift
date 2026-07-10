@@ -188,6 +188,7 @@ class RegimePlotter:
         self,
         posterior_probs: pd.DataFrame,
         regime_labels: Optional[Dict[int, str]] = None,
+        state_sequence: Optional[np.ndarray] = None,
     ) -> Path:
         """Stacked area chart of posterior state probabilities."""
         fig, ax = plt.subplots(figsize=_FIGSIZE_WIDE)
@@ -198,7 +199,12 @@ class RegimePlotter:
             for col in posterior_probs.columns
         }
 
-        colours = _DEFAULT_REGIME_COLOURS[:len(posterior_probs.columns)]
+        # Use consistent colours from the palette if we have labels
+        colours = []
+        for i in range(len(posterior_probs.columns)):
+            lbl = labels.get(i, "")
+            colours.append(_REGIME_PALETTE.get(lbl, _DEFAULT_REGIME_COLOURS[i % len(_DEFAULT_REGIME_COLOURS)]))
+
         ax.stackplot(
             posterior_probs.index,
             [posterior_probs[col].values for col in posterior_probs.columns],
@@ -206,6 +212,12 @@ class RegimePlotter:
             colors=colours,
             alpha=0.8,
         )
+        
+        # Overlay Viterbi detected switches
+        if state_sequence is not None:
+            switches = np.where(np.diff(state_sequence) != 0)[0]
+            for idx in switches:
+                ax.axvline(x=posterior_probs.index[idx + 1], color='white', linestyle='--', alpha=0.3, linewidth=1)
 
         ax.set_ylim(0, 1)
         ax.set_title("Posterior Regime Probability Evolution", fontweight="bold")
@@ -619,7 +631,193 @@ class RegimePlotter:
         return self._save(fig, "13_correlation_heatmap.png")
 
     # ------------------------------------------------------------------
-    # Batch generation
+    # 13. Regime Separation and Feature Distributions
+    # ------------------------------------------------------------------
+
+    def plot_regime_separation(
+        self,
+        separation_df: pd.DataFrame,
+        method: str,
+        regime_labels: Optional[Dict[int, str]] = None,
+    ) -> Path:
+        """Scatter plot of PCA or t-SNE components coloured by regime."""
+        fig, ax = plt.subplots(figsize=_FIGSIZE_SQUARE)
+        
+        x_col = separation_df.columns[0]
+        y_col = separation_df.columns[1]
+
+        for regime_id in sorted(separation_df["Regime"].unique()):
+            mask = separation_df["Regime"] == regime_id
+            lbl = regime_labels.get(regime_id, f"Regime {regime_id}") if regime_labels else f"Regime {regime_id}"
+            colour = _REGIME_PALETTE.get(lbl, _DEFAULT_REGIME_COLOURS[regime_id % len(_DEFAULT_REGIME_COLOURS)])
+            
+            ax.scatter(
+                separation_df.loc[mask, x_col],
+                separation_df.loc[mask, y_col],
+                c=colour,
+                label=lbl,
+                alpha=0.6,
+                s=15,
+                edgecolors="none"
+            )
+            
+        ax.set_title(f"Regime Separation — {method.upper()}", fontweight="bold")
+        ax.set_xlabel(x_col)
+        ax.set_ylabel(y_col)
+        ax.legend(loc="best", framealpha=0.3)
+        
+        return self._save(fig, f"14_regime_separation_{method.lower()}.png")
+
+    def plot_feature_distributions(
+        self,
+        features: pd.DataFrame,
+        state_sequence: np.ndarray,
+        regime_labels: Optional[Dict[int, str]] = None,
+    ) -> Path:
+        """Plot KDE of feature distributions split by regime."""
+        # Pick top 6 features to plot to avoid massive grid
+        top_features = features.columns[:6]
+        
+        fig, axes = plt.subplots(nrows=3, ncols=2, figsize=_FIGSIZE_TALL)
+        axes = axes.flatten()
+        
+        for i, feat in enumerate(top_features):
+            ax = axes[i]
+            for regime_id in sorted(np.unique(state_sequence)):
+                mask = state_sequence == regime_id
+                lbl = regime_labels.get(regime_id, f"Regime {regime_id}") if regime_labels else f"Regime {regime_id}"
+                colour = _REGIME_PALETTE.get(lbl, _DEFAULT_REGIME_COLOURS[regime_id % len(_DEFAULT_REGIME_COLOURS)])
+                
+                sns.kdeplot(
+                    features.loc[mask, feat],
+                    ax=ax,
+                    label=lbl,
+                    color=colour,
+                    fill=True,
+                    alpha=0.3,
+                )
+            ax.set_title(f"Distribution: {feat}")
+            ax.set_xlabel("")
+            if i == 0:
+                ax.legend(loc="best", framealpha=0.3)
+                
+        plt.tight_layout()
+        return self._save(fig, "15_feature_distributions.png")
+
+    def plot_feature_importance(
+        self,
+        combined_rank: pd.Series,
+    ) -> Path:
+        """Horizontal bar chart of feature importance based on combined rank."""
+        fig, ax = plt.subplots(figsize=(10, max(6, len(combined_rank) * 0.3)))
+        
+        # Sort ascending since lower rank is better (1 is best)
+        # But for bar chart, we want best at top. 
+        # So we invert the rank or just plot the inverse
+        scores = 1.0 / combined_rank
+        scores = scores.sort_values(ascending=True)
+        
+        scores.plot(kind="barh", ax=ax, color="#3498db", alpha=0.8)
+        
+        ax.set_title("Feature Importance (Inverse Combined Rank)", fontweight="bold")
+        ax.set_xlabel("Importance Score")
+        
+        plt.tight_layout()
+        return self._save(fig, "16_feature_importance.png")
+
+    def plot_fold_stability(
+        self,
+        fold_metrics: pd.DataFrame,
+    ) -> Path:
+        """Plot out-of-sample Sharpe Ratio and Volatility across walk-forward folds."""
+        fig, ax1 = plt.subplots(figsize=_FIGSIZE_WIDE)
+        
+        ax2 = ax1.twinx()
+        
+        folds = fold_metrics["Fold"]
+        sharpe = fold_metrics["Sharpe"]
+        vol = fold_metrics["Volatility"] * 100  # convert to %
+        
+        # Bar chart for Sharpe
+        bars = ax1.bar(folds, sharpe, alpha=0.7, color="#3498db", label="Sharpe Ratio (LHS)")
+        
+        # Line plot for Volatility
+        line = ax2.plot(folds, vol, color="#e74c3c", marker="o", linewidth=2, label="Volatility % (RHS)")
+        
+        ax1.set_xlabel("Walk-Forward Fold")
+        ax1.set_ylabel("Out-of-Sample Sharpe Ratio")
+        ax2.set_ylabel("Out-of-Sample Volatility (%)")
+        
+        ax1.set_title("Walk-Forward Fold Stability", fontweight="bold")
+        
+        # Align legends
+        lines1, labels1 = ax1.get_legend_handles_labels()
+        lines2, labels2 = ax2.get_legend_handles_labels()
+        ax1.legend(lines1 + lines2, labels1 + labels2, loc="upper left", framealpha=0.3)
+        
+        return self._save(fig, "17_fold_stability.png")
+
+    def plot_regime_entropy(
+        self,
+        entropy_series: pd.Series,
+        regime_timeline: pd.Series,
+        regime_labels: Optional[Dict[int, str]] = None,
+    ) -> Path:
+        """Plot the Shannon entropy of the regime posteriors over time."""
+        fig, ax = plt.subplots(figsize=_FIGSIZE_WIDE)
+        
+        # We can colour the entropy points by the dominant regime
+        if isinstance(regime_timeline, pd.Series):
+            unique_regimes = sorted(regime_timeline.unique())
+        else:
+            unique_regimes = sorted(np.unique(regime_timeline))
+            
+        for regime_id in unique_regimes:
+            mask = regime_timeline == regime_id
+            lbl = regime_labels.get(regime_id, f"Regime {regime_id}") if regime_labels else f"Regime {regime_id}"
+            colour = _REGIME_PALETTE.get(lbl, _DEFAULT_REGIME_COLOURS[regime_id % len(_DEFAULT_REGIME_COLOURS)])
+            
+            ax.scatter(
+                entropy_series[mask].index,
+                entropy_series[mask].values,
+                c=colour,
+                label=lbl,
+                alpha=0.5,
+                s=10,
+                edgecolors="none"
+            )
+            
+        ax.set_title("Regime Classification Entropy (Uncertainty)", fontweight="bold")
+        ax.set_ylabel("Shannon Entropy")
+        ax.set_xlabel("Date")
+        ax.legend(loc="upper left", framealpha=0.3)
+        
+        return self._save(fig, "18_regime_entropy.png")
+
+    def plot_bootstrap_distribution(
+        self,
+        strat_metrics: np.ndarray,
+        bench_metrics: np.ndarray,
+        metric_name: str,
+    ) -> Path:
+        """Plot the distribution of the bootstrapped metrics."""
+        fig, ax = plt.subplots(figsize=_FIGSIZE_SQUARE)
+        
+        sns.kdeplot(strat_metrics, ax=ax, label="Strategy", color="#3498db", fill=True, alpha=0.5)
+        sns.kdeplot(bench_metrics, ax=ax, label="Benchmark", color="#e74c3c", fill=True, alpha=0.5)
+        
+        ax.axvline(np.mean(strat_metrics), color="#3498db", linestyle="--", alpha=0.8)
+        ax.axvline(np.mean(bench_metrics), color="#e74c3c", linestyle="--", alpha=0.8)
+        
+        ax.set_title(f"Bootstrap Distribution: {metric_name}", fontweight="bold")
+        ax.set_xlabel(metric_name)
+        ax.set_ylabel("Density")
+        ax.legend(loc="best", framealpha=0.3)
+        
+        return self._save(fig, "19_bootstrap_distribution.png")
+
+    # ------------------------------------------------------------------
+    # Pipeline Generation
     # ------------------------------------------------------------------
 
     def generate_all(
@@ -653,6 +851,7 @@ class RegimePlotter:
             paths["posterior_probabilities"] = self.plot_posterior_probabilities(
                 posterior_probs=wf_result.posterior_probs,
                 regime_labels=regime_labels,
+                state_sequence=wf_result.regime_timeline.values
             )
         except Exception as e:
             log.warning("posterior_probabilities failed: %s", e)

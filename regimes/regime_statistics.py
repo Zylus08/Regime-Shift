@@ -91,6 +91,9 @@ class RegimeStats:
     avg_duration: float
     frequency: float
     sharpe_ratios: pd.Series
+    skewness: pd.Series
+    kurtosis: pd.Series
+    max_drawdown: float
 
 
 @dataclass
@@ -132,6 +135,7 @@ class RegimeStatisticsResult:
                 "Frequency (%)": f"{stats.frequency * 100:.1f}",
                 "Avg Duration (days)": f"{stats.avg_duration:.1f}",
                 "Avg Drawdown (%)": f"{stats.avg_drawdown * 100:.2f}",
+                "Max Drawdown (%)": f"{stats.max_drawdown * 100:.2f}",
             })
         return pd.DataFrame(rows).set_index("Regime")
 
@@ -249,6 +253,13 @@ class RegimeStatisticsEstimator:
             avg_drawdown = self._compute_avg_drawdown(
                 aligned_returns[mask] if not use_pooled else aligned_returns
             )
+            
+            # Additional advanced metrics
+            regime_ret_df = aligned_returns[mask] if not use_pooled else aligned_returns
+            max_drawdown = float(self._compute_max_drawdown(regime_ret_df))
+            skewness = regime_ret_df.skew()
+            kurtosis = regime_ret_df.kurtosis()
+            
             avg_duration = self._compute_avg_duration(state_series, regime_id)
             frequency = n_obs / n_total if not use_pooled else 1.0 / n_regimes
 
@@ -262,6 +273,9 @@ class RegimeStatisticsEstimator:
                 avg_duration=avg_duration,
                 frequency=frequency,
                 sharpe_ratios=sharpe,
+                skewness=skewness,
+                kurtosis=kurtosis,
+                max_drawdown=max_drawdown,
             )
 
             log.info(
@@ -341,19 +355,26 @@ class RegimeStatisticsEstimator:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _compute_avg_drawdown(regime_returns: pd.DataFrame) -> float:
-        """Average maximum drawdown across all assets during this regime."""
-        if regime_returns.empty:
+    def _compute_avg_drawdown(returns: pd.DataFrame) -> float:
+        """Compute the average daily drawdown across all assets."""
+        if returns.empty:
             return 0.0
+        # Convert simple returns to price index
+        idx = (1.0 + returns).cumprod()
+        running_max = idx.cummax()
+        drawdowns = (idx - running_max) / running_max
+        return float(drawdowns.mean().mean())
 
-        drawdowns = []
-        for col in regime_returns.columns:
-            cum = (1 + regime_returns[col]).cumprod()
-            peak = cum.cummax()
-            dd = ((cum - peak) / peak).min()
-            drawdowns.append(float(dd))
-
-        return float(np.mean(drawdowns))
+    @staticmethod
+    def _compute_max_drawdown(returns: pd.DataFrame) -> float:
+        """Compute the maximum drawdown across all assets."""
+        if returns.empty:
+            return 0.0
+        # Convert simple returns to price index
+        idx = (1.0 + returns).cumprod()
+        running_max = idx.cummax()
+        drawdowns = (idx - running_max) / running_max
+        return float(drawdowns.min().min())
 
     @staticmethod
     def _compute_avg_duration(

@@ -1,0 +1,2 @@
+Metric,Strategy_Mean,Benchmark_Mean,Strategy_CI_Lower,Strategy_CI_Upper,Benchmark_CI_Lower,Benchmark_CI_Upper,p_value,Outperformance_Prob
+Sharpe Ratio,0.9087776156391124,0.7306211737631085,0.22836514147451809,1.6644522686250995,-0.028036941705249258,1.6365340587797736,0.314,0.686

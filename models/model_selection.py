@@ -261,3 +261,111 @@ class HMMModelSelector:
                 f"{row['aic']:>12.2f} {row['bic']:>12.2f}"
             )
         log.info("=" * 60)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Stability Analysis
+# ─────────────────────────────────────────────────────────────────────────────
+
+@dataclass
+class StabilityResult:
+    n_states: int
+    log_likelihoods: List[float]
+    converged: List[bool]
+    mean_ll: float
+    std_ll: float
+    failure_rate: float
+    is_stable: bool
+
+
+class HMMStabilityAnalyzer:
+    """
+    Evaluates the initialization sensitivity of an HMM.
+    Runs the model over multiple random seeds and collects the distribution
+    of final log-likelihoods.
+    """
+
+    def __init__(
+        self,
+        n_states: int,
+        covariance_type: str = "full",
+        n_iter: int = 300,
+        tol: float = 1e-4,
+        n_runs: int = 20,
+        random_seed: int = 42,
+    ) -> None:
+        self.n_states = n_states
+        self.covariance_type = covariance_type
+        self.n_iter = n_iter
+        self.tol = tol
+        self.n_runs = n_runs
+        self.random_seed = random_seed
+
+    def analyze(self, features: pd.DataFrame) -> StabilityResult:
+        X = features.values.astype(np.float64)
+        log_likelihoods = []
+        converged = []
+        
+        log.info(
+            "=== Stability Analysis (n_states=%d, runs=%d) ===", 
+            self.n_states, self.n_runs
+        )
+        
+        # We use hmmlearn directly here to bypass GaussianHMMModel's internal restart logic,
+        # so we can track exactly one initialization per run and see its outcome.
+        from hmmlearn import hmm
+        import warnings
+        
+        for run in range(self.n_runs):
+            seed = self.random_seed + run * 100
+            model = hmm.GaussianHMM(
+                n_components=self.n_states,
+                covariance_type=self.covariance_type,
+                n_iter=self.n_iter,
+                tol=self.tol,
+                random_state=seed,
+                init_params="stmc",
+                params="stmc",
+                verbose=False
+            )
+            
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                try:
+                    model.fit(X)
+                    # Check if monitor says it converged
+                    is_conv = model.monitor_.converged
+                    ll = model.score(X)
+                    log_likelihoods.append(ll)
+                    converged.append(is_conv)
+                except Exception as exc:
+                    log_likelihoods.append(np.nan)
+                    converged.append(False)
+                    
+        valid_lls = [ll for ll in log_likelihoods if not np.isnan(ll)]
+        
+        mean_ll = float(np.mean(valid_lls)) if valid_lls else np.nan
+        std_ll = float(np.std(valid_lls)) if valid_lls else np.nan
+        failure_rate = (self.n_runs - len(valid_lls)) / self.n_runs
+        
+        # A model is considered stable if the std dev of LLs is small relative to the mean,
+        # or if the absolute std dev is relatively small (e.g., < 1% of mean LL magnitude).
+        # We also require a low failure rate.
+        is_stable = False
+        if valid_lls and failure_rate < 0.5:
+            cv = abs(std_ll / mean_ll) if mean_ll != 0 else np.inf
+            if cv < 0.05: # Less than 5% coefficient of variation
+                is_stable = True
+                
+        log.info("  Mean LL: %.2f | Std LL: %.2f | Failure Rate: %.1f%%", mean_ll, std_ll, failure_rate * 100)
+        log.info("  Stability Assessment: %s", "STABLE" if is_stable else "SENSITIVE")
+                
+        return StabilityResult(
+            n_states=self.n_states,
+            log_likelihoods=log_likelihoods,
+            converged=converged,
+            mean_ll=mean_ll,
+            std_ll=std_ll,
+            failure_rate=failure_rate,
+            is_stable=is_stable
+        )

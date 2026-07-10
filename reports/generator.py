@@ -99,10 +99,19 @@ class ResearchReportGenerator:
         sections.append(self._title_and_abstract(processed_data, wf_result, comparison_df))
         sections.append(self._motivation())
         sections.append(self._methodology(processed_data, model_selection_result))
+        
+        # New V2.1 Sections
+        sections.append(self._statistical_validation(figure_paths))
+        sections.append(self._feature_explainability(figure_paths))
+        
         sections.append(self._regime_analysis(regime_stats_result, transition_analysis, figure_paths))
         sections.append(self._portfolio_performance(wf_result, comparison_df, trade_history, figure_paths))
         sections.append(self._model_selection_section(model_selection_result, figure_paths))
         sections.append(self._sensitivity_analysis())
+        
+        # New V2.1 Sections
+        sections.append(self._failure_case_interpretation(figure_paths))
+        
         sections.append(self._limitations())
         sections.append(self._conclusions(comparison_df, transition_analysis))
         sections.append(self._references())
@@ -585,6 +594,55 @@ regime-conditioned portfolio management. The following conclusions emerge:
 - **Factor model integration**: Replace sample/Ledoit-Wolf covariance with a factor model.
 - **Alternative regime models**: Markov-Switching GARCH, Threshold VAR, or deep learning.
 - **Multi-frequency signals**: Weekly and monthly regime models combined with daily execution."""
+
+    def _statistical_validation(self, figure_paths: Dict[str, Path]) -> str:
+        s = "## Statistical Validation\n\n"
+        s += "### Block Bootstrap Significance Testing\n\n"
+        s += "To confirm that the strategy's outperformance is not a statistical artifact of a specific sample path, we conduct circular block bootstrapping on the out-of-sample walk-forward returns. "
+        s += "The block size is set to approximately one trading month to preserve serial correlation and volatility clustering.\n\n"
+        if "bootstrap_distribution" in figure_paths:
+            s += f"![Bootstrap Distribution]({figure_paths['bootstrap_distribution'].absolute().as_uri()})\n\n"
+        
+        s += "### Regime Separation in Lower Dimensions\n\n"
+        s += "Using Principal Component Analysis (PCA) and t-Distributed Stochastic Neighbor Embedding (t-SNE), we project the high-dimensional feature space into two dimensions. "
+        s += "This visually confirms whether the HMM is clustering distinct market topologies or merely segmenting noise.\n\n"
+        if "regime_separation_pca" in figure_paths:
+            s += f"![PCA Regime Separation]({figure_paths['regime_separation_pca'].absolute().as_uri()})\n\n"
+        if "regime_separation_tsne" in figure_paths:
+            s += f"![t-SNE Regime Separation]({figure_paths['regime_separation_tsne'].absolute().as_uri()})\n\n"
+            
+        return s
+
+    def _feature_explainability(self, figure_paths: Dict[str, Path]) -> str:
+        s = "## Feature Explainability\n\n"
+        s += "Understanding which features drive regime transitions is critical for model trust. "
+        s += "We compute a combined importance rank using Mutual Information, ANOVA F-statistics, and Random Forest Permutation Importance. "
+        s += "This multi-method approach captures both linear sensitivities and non-linear interactions.\n\n"
+        if "feature_importance" in figure_paths:
+            s += f"![Feature Importance]({figure_paths['feature_importance'].absolute().as_uri()})\n\n"
+        
+        s += "### Feature Distributions by Regime\n\n"
+        s += "Kernel Density Estimates (KDE) of the top features further reveal how the statistical distribution of market data structurally shifts between regimes.\n\n"
+        if "feature_distributions" in figure_paths:
+            s += f"![Feature Distributions]({figure_paths['feature_distributions'].absolute().as_uri()})\n\n"
+            
+        return s
+
+    def _failure_case_interpretation(self, figure_paths: Dict[str, Path]) -> str:
+        s = "## Failure Cases and Regime Uncertainty\n\n"
+        s += "Latent variable models occasionally encounter ambiguous market states that do not neatly fit the learned emission distributions. "
+        s += "We measure this via the Shannon entropy of the posterior state probabilities.\n\n"
+        s += "High entropy indicates that the model is uncertain about the current regime, typically occurring during market transitions, flash crashes, or structural breaks not present in the training set.\n\n"
+        if "regime_entropy" in figure_paths:
+            s += f"![Regime Entropy]({figure_paths['regime_entropy'].absolute().as_uri()})\n\n"
+            
+        s += "### Walk-Forward Fold Stability\n\n"
+        s += "Performance degradation in specific out-of-sample folds often correlates with high regime entropy or extreme parameter shifts in the HMM re-fitting process. "
+        s += "The stability of the Sharpe Ratio across folds is a key indicator of model robustness against non-stationarity.\n\n"
+        if "fold_stability" in figure_paths:
+            s += f"![Fold Stability]({figure_paths['fold_stability'].absolute().as_uri()})\n\n"
+            
+        return s
 
     def _references(self) -> str:
         return """## References
