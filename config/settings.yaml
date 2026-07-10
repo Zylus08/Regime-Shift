@@ -1,0 +1,120 @@
+# =============================================================================
+# RegimeShift — Master Configuration
+# All tuneable parameters live here. No magic numbers in source code.
+# =============================================================================
+
+# ── Experiment Identity ────────────────────────────────────────────────────────
+experiment:
+  name: "RegimeShift_v1"
+  random_seed: 42
+  description: >
+    HMM-based market regime detection with dynamic mean-variance portfolio
+    optimization on a diversified multi-asset universe.
+
+# ── Asset Universe ─────────────────────────────────────────────────────────────
+assets:
+  tickers:
+    - "^NSEI"       # NIFTY 50 — Indian equity index
+    - "GLD"         # SPDR Gold Shares — Gold proxy
+    - "TLT"         # iShares 20+ Year Treasury — Bond proxy
+  names:
+    "^NSEI": "NIFTY_50"
+    "GLD":   "Gold"
+    "TLT":   "Bonds"
+  primary_equity: "^NSEI"
+
+# ── Data Parameters ────────────────────────────────────────────────────────────
+data:
+  start_date: "2015-01-01"
+  end_date: null                  # null → use today
+  price_column: "Close"
+  fill_method: "ffill"            # forward-fill for non-trading days
+  max_consecutive_fills: 5        # cap consecutive fills to detect data issues
+  min_obs_required: 252           # minimum trading days needed to proceed
+
+# ── Feature Engineering ────────────────────────────────────────────────────────
+features:
+  # Rolling windows (trading days)
+  short_window: 5
+  medium_window: 21
+  long_window: 63
+  momentum_window: 252            # 12-month momentum
+  momentum_skip: 21               # skip last month (standard)
+  atr_window: 14
+  drawdown_window: 63
+  sharpe_window: 63
+  corr_window: 21
+  skew_window: 63
+  kurt_window: 63
+  trend_window: 14                # ADX proxy window
+  vol_of_vol_window: 21           # second-order vol feature
+  # Normalization
+  scaler: "standard"              # "standard" | "robust" | "minmax"
+  drop_na: true
+
+# ── HMM Model ──────────────────────────────────────────────────────────────────
+hmm:
+  covariance_type: "full"         # "full" | "diag" | "tied" | "spherical"
+  n_iter: 300                     # EM algorithm max iterations
+  tol: 1.0e-4                     # EM convergence tolerance
+  n_restarts: 10                  # random initialisation restarts
+  # Model selection grid
+  n_states_grid: [2, 3, 4, 5]
+  selection_criterion: "bic"      # "aic" | "bic" | "ll"
+  # Fallback if selection fails
+  default_n_states: 3
+
+# ── Regime Statistics ──────────────────────────────────────────────────────────
+regime_stats:
+  covariance_estimator: "ledoit_wolf"   # "sample" | "ledoit_wolf"
+  annualization_factor: 252
+  min_obs_per_regime: 30          # minimum observations to estimate stats
+
+# ── Portfolio Optimization ─────────────────────────────────────────────────────
+portfolio:
+  # Objective: max E[r] - lambda * Var - gamma * Turnover
+  risk_aversion: 1.0              # lambda — risk-return trade-off
+  turnover_penalty: 0.5           # gamma — turnover cost in objective
+  # Weight constraints
+  min_weight: 0.0                 # no short-selling
+  max_weight: 1.0                 # single-asset cap (use <1.0 for diversification)
+  max_single_asset: 0.70          # maximum weight per asset
+  # Regularization
+  l2_regularization: 1.0e-4
+  # Solver settings
+  solver: "CLARABEL"              # CVXPY solver
+  solver_verbose: false
+
+# ── Probabilistic Allocation ───────────────────────────────────────────────────
+allocation:
+  mode: "probabilistic"           # "hard" | "probabilistic"
+  # Threshold below which posterior probability is treated as zero
+  prob_threshold: 0.05
+
+# ── Execution / Rebalancing ────────────────────────────────────────────────────
+execution:
+  transaction_cost_bps: 7         # basis points per unit of turnover
+  drift_threshold: 0.05           # rebalance if any weight drifts > 5%
+  min_rebalance_days: 5           # avoid rebalancing more frequently than this
+
+# ── Walk-Forward Validation ────────────────────────────────────────────────────
+walk_forward:
+  train_years: 2                  # training window length
+  test_months: 6                  # out-of-sample test window length
+  step_months: 3                  # step size (overlap allowed)
+  expanding: false                # false = rolling; true = expanding window
+
+# ── Benchmarks ────────────────────────────────────────────────────────────────
+benchmarks:
+  equal_weight: true
+  sixty_forty: true               # 60% equity, 40% bonds
+  buy_hold_equity: true
+  risk_parity: true               # naive risk-parity (1/vol weights)
+
+# ── Paths ─────────────────────────────────────────────────────────────────────
+paths:
+  data_cache:    "data/cache"
+  models_dir:    "models/saved"
+  reports_dir:   "reports"
+  figures_dir:   "reports/figures"
+  results_dir:   "reports/results"
